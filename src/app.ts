@@ -44,6 +44,7 @@ export function createApp(store: Store, settings: Settings, opts: { password?: s
   const app = express();
   app.disable('x-powered-by');
 
+  app.get('/healthz', (_req, res) => void res.json({ ok: true }));
   if (opts.publicUrl) app.use(connectorRouter(store, opts.publicUrl));
 
   app.use((req, res, next) => {

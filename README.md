@@ -38,15 +38,24 @@ Bản này dùng một mật khẩu chung. Tên và vị trí là do mỗi ngư�
 
 Mọi người tiếp tục dùng Claude bằng tài khoản cá nhân. Một connector (chuẩn MCP) cho Claude của họ gửi ghi chú đã chắt lọc về trang **Cần duyệt**, và lấy lại kiến thức đã duyệt. Phần này không cần API key.
 
-**Bật connector.** Claude gọi từ máy chủ của Anthropic nên ứng dụng cần một địa chỉ HTTPS công khai. Để thử, dùng [đường hầm tạm của Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) (cài `cloudflared` trước):
+**Bật connector.** Claude gọi từ máy chủ của Anthropic nên ứng dụng cần một địa chỉ HTTPS công khai.
 
-1. Chạy `cloudflared tunnel --url http://localhost:3000`, chép địa chỉ `https://….trycloudflare.com` nó in ra.
+*Cách 1: thuê máy chủ trên Render.* Khoảng 7,25 USD mỗi tháng: 7 USD cho máy nhỏ nhất và 0,25 USD cho 1 GB ổ đĩa ([bảng giá](https://render.com/pricing), xem ngày 23/12/2026).
+
+1. Mở [trang cài đặt trên Render](https://render.com/deploy?repo=https://github.com/phamduckien5436/testtt/tree/claude/project-thread-vvj8wa), đăng ký, thêm thẻ và xác nhận. Cấu hình có sẵn trong `render.yaml`. Nếu trang không nhận đúng nhánh, vào **New > Blueprint** rồi chọn repo và nhánh này.
+2. Khi dịch vụ báo đang chạy, vào mục **Environment** của nó để xem `APP_PASSWORD`.
+3. Mở địa chỉ `https://….onrender.com` của dịch vụ. Tên đăng nhập gõ gì cũng được, mật khẩu là `APP_PASSWORD`.
+4. Vào **Kết nối Claude**, tạo mã mời cho từng người.
+
+Ở cách này trang quản trị cũng nằm trên internet, ai có mật khẩu đều xem và sửa được kho. Render sao lưu ổ đĩa mỗi ngày và giữ 7 ngày. Khi có mã mới, bấm **Manual Deploy**, dịch vụ ngắt vài giây.
+
+*Cách 2: thử trên máy mình bằng [đường hầm tạm của Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).*
+
+1. Cài `cloudflared`, chạy `cloudflared tunnel --url http://localhost:3000`, chép địa chỉ `https://….trycloudflare.com` nó in ra.
 2. Đặt `PUBLIC_URL=<địa chỉ đó>` trong `.env` rồi chạy `npm start`.
-3. Mở http://localhost:3000, vào **Kết nối Claude**, tạo mã mời cho từng người.
+3. Mở http://localhost:3000, vào **Kết nối Claude**, tạo mã mời.
 
-Địa chỉ tạm đổi mỗi lần chạy lại đường hầm, khi đó mọi người phải thêm lại connector. Dùng lâu dài thì cần tên miền cố định và máy chạy liên tục.
-
-Khi để `HOST` mặc định, đường hầm chỉ mở phần connector. Giao diện quản trị từ chối mọi địa chỉ khác localhost. Đừng cấu hình đường hầm đổi header `Host` thành localhost, vì làm vậy sẽ mở luôn giao diện.
+Địa chỉ tạm đổi mỗi lần chạy lại đường hầm, khi đó mọi người phải thêm lại connector. Khi để `HOST` mặc định, đường hầm chỉ mở phần connector, giao diện quản trị từ chối mọi địa chỉ khác localhost. Đừng cấu hình đường hầm đổi header `Host` thành localhost, vì làm vậy sẽ mở luôn giao diện.
 
 **Mỗi người làm một lần:**
 

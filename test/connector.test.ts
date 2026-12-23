@@ -153,5 +153,5 @@ test('chỉ Claude đăng ký được', async () => {
 
 test('qua địa chỉ công khai chỉ vào được connector, không vào được giao diện quản trị', async () => {
   const via = (path: string) => new Promise<number>((ok) => request(`${base}${path}`, { headers: { Host: 'kho.example.com' } }, (r) => { r.resume(); ok(r.statusCode!); }).end());
-  assert.deepEqual([await via('/'), await via('/api/state'), await via('/.well-known/oauth-protected-resource/mcp')], [403, 403, 200]);
+  assert.deepEqual([await via('/'), await via('/api/state'), await via('/.well-known/oauth-protected-resource/mcp'), await via('/healthz')], [403, 403, 200, 200]);
 });
