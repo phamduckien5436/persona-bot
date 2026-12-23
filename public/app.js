@@ -56,11 +56,11 @@ try { me = JSON.parse(localStorage.getItem('me')); } catch { /* chưa lưu hoặ
 
 const ui = { persona: null, chat: null, draft: '', test: { persona: null, cases: [], flow: '', goal: '', shots: [] }, run: null };
 
-const PAGES = { 'tu-van': ['Tư vấn', chatPage], kho: ['Kho persona', kbPage], duyet: ['Cần duyệt', reviewPage], test: ['Test luồng', testPage], 'cai-dat': ['Cài đặt', settingsPage] };
+const PAGES = { 'tu-van': ['Tư vấn', chatPage], kho: ['Kho persona', kbPage], duyet: ['Cần duyệt', reviewPage], test: ['Test luồng', testPage], 'ket-noi': ['Kết nối Claude', connectPage], 'cai-dat': ['Cài đặt', settingsPage] };
 const current = () => (PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'tu-van');
 
 function frame() {
-  const waiting = S.proposals.length;
+  const waiting = S.proposals.length + S.notes.length;
   $('nav').replaceChildren(...Object.entries(PAGES).map(([id, [name]]) => h('a', { href: `#${id}`, 'aria-current': id === current() ? 'page' : null }, name, id === 'duyet' && waiting ? ` (${waiting})` : '')));
   $('me').textContent = me ? `${me.author} · ${me.role}` : 'Bạn là ai?';
   $('notice').replaceChildren(...(S.settings.source === 'none' && current() !== 'cai-dat' ? [h('div', {}, 'Chưa có API key nên AI chưa trả lời được. ', h('a', { href: '#cai-dat' }, 'Nhập key trong Cài đặt'), '. Kho persona vẫn xem và sửa được.')] : []));
@@ -160,6 +160,83 @@ function kbPage() {
   ];
 }
 
+// ---------- Ghi chú từ Claude ----------
+const KIND = { gop_y: 'Góp ý', quyet_dinh: 'Quyết định', persona: 'Persona', use_case: 'Use case', luu_y: 'Lưu ý' };
+const TARGET = { gop_y: ['knowledge', { kind: 'rule' }], quyet_dinh: ['knowledge', { kind: 'decision' }], persona: ['persona', {}], use_case: ['use_case', {}], luu_y: ['note', { severity: 'trung bình' }] };
+const PARENT_TYPE = { use_case: 'persona', note: 'use_case' };
+const plain = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().trim();
+
+const noteText = (n) => [h('p', {}, n.content), n.reason ? h('p', {}, `Lý do: ${n.reason}`) : null,
+  h('p.soft', {}, [`${n.author} (${n.role})`, when(n.created_at), n.persona && `persona: ${n.persona}`, n.use_case && `use case: ${n.use_case}`].filter(Boolean).join(' · '))];
+
+/** Người duyệt chọn chỗ đặt và sửa lại câu chữ trước khi ghi chú vào kho. */
+function acceptNote(n) {
+  const related = byId(n.related_id);
+  const [type0, data0] = TARGET[n.kind];
+  let type = related ? 'related' : type0;
+  const body = h('div.stack');
+  const draw = () => {
+    const it = type === 'related' ? related : null, t = it ? it.type : type;
+    const parents = PARENT_TYPE[t] && !it ? S.items.filter((i) => i.type === PARENT_TYPE[t]) : null;
+    const hint = plain(t === 'use_case' ? n.persona : n.use_case);
+    const guess = hint && parents?.find((p) => plain(p.title) === hint);
+    body.replaceChildren(
+      ...(parents ? [h('label', {}, t === 'use_case' ? 'Thuộc persona' : 'Thuộc use case', h('select', { name: 'parent', required: true },
+        h('option', { value: '' }, 'Chọn…'), parents.map((p) => h('option', { value: p.id, selected: p === guess }, [byId(p.parent_id)?.title, p.title].filter(Boolean).join(' › ')))))] : []),
+      h('label', {}, t === 'note' || t === 'knowledge' ? 'Nội dung' : 'Tên', h('textarea', { name: 'title', rows: 3, required: true, maxLength: 500, value: it ? it.title : n.content })),
+      ...FIELDS[t].map((k) => field(k, it ? it.data[k] : t === type0 ? data0[k] : undefined)));
+  };
+  const where = h('select', { onchange: (e) => { type = e.target.value; draw(); } },
+    related ? h('option', { value: 'related' }, `Sửa mục đang có #${related.id}`) : null,
+    Object.entries(NAME).map(([k, v]) => h('option', { value: k, selected: k === type }, `Thêm ${v} mới`)));
+  draw();
+  dialog(h('form.stack', { onsubmit: act(async (e) => {
+    const { title, parent, ...data } = Object.fromEntries(new FormData(e.target));
+    await api(`notes/${n.id}`, 'POST', { accept: true, title, data, ...(type === 'related' ? { item_id: related.id } : { type, parent_id: parent ? Number(parent) : null }) });
+    closeDialog(); await refresh(); toast('Đã đưa vào kho. Claude của mọi người lấy được từ bây giờ.');
+  }) }, h('h2', {}, 'Đưa ghi chú vào kho'), h('div.panel.stack', {}, noteText(n)), h('label', {}, 'Cách đưa vào', where), body,
+  h('div.row', {}, h('button.main', { type: 'submit' }, 'Đưa vào kho'), h('button', { type: 'button', onclick: closeDialog }, 'Hủy'))));
+}
+function noteCard(n) {
+  const related = byId(n.related_id);
+  return h('article.card.stack', {}, h('div.row', {}, h('span.tag', {}, KIND[n.kind])), noteText(n),
+    related ? h('p.soft', {}, 'Liên quan tới mục đang có ', h('button.ref', { type: 'button', onclick: () => showItem(related.id) }, `#${related.id}`), ` ${related.title}`) : null,
+    h('div.row', {}, h('button.main', { type: 'button', onclick: () => acceptNote(n) }, 'Đưa vào kho'),
+      h('button', { type: 'button', onclick: act(async () => { await api(`notes/${n.id}`, 'POST', { accept: false }); await refresh(); }) }, 'Bỏ qua')));
+}
+
+// ---------- Kết nối Claude ----------
+function showInvite(name, code) {
+  const text = `Chào ${name}, đây là cách nối Claude của bạn với kho tri thức CukCuk:
+1. Mở https://claude.ai/customize/connectors, chọn Add custom connector.
+2. Dán địa chỉ: ${S.connectorUrl}
+3. Bấm Connect và nhập mã mời: ${code}
+4. Mở dự án Claude của bạn, dán nội dung file cukcuk-ghi-chu.md (gửi kèm) vào phần Instructions.
+Mã này là của riêng bạn, đừng chuyển cho người khác. Ghi chú gửi về sẽ có tên bạn và người phụ trách đọc được.`;
+  const box = h('textarea', { rows: 11, readOnly: true, value: text, 'aria-label': 'Tin nhắn mời' });
+  dialog(h('div.stack', {}, h('h2', {}, `Gửi tin này cho ${name}`), h('p', {}, 'Mã mời chỉ hiện một lần. Mất mã thì thu hồi rồi tạo lại.'), box,
+    h('div.row', {}, h('button.main', { type: 'button', onclick: act(async () => { box.select(); await navigator.clipboard.writeText(text); toast('Đã chép'); }) }, 'Chép tin nhắn'), h('button', { type: 'button', onclick: closeDialog }, 'Xong'))));
+}
+function connectPage() {
+  const name = h('input', { id: 'member-name', required: true, maxLength: 80 });
+  const role = h('select', { id: 'member-role' }, S.roles.map((r) => h('option', { value: r }, r)));
+  return [h('h1', {}, 'Kết nối Claude'), h('p.soft', {}, 'Mọi người vẫn làm việc trong Claude của họ. Ghi chú tự về trang Cần duyệt, kiến thức đã duyệt tự tới Claude của từng người.'),
+    S.connectorUrl ? null : h('p.error', { style: 'margin-top:22px' }, 'Connector chưa bật. Đặt PUBLIC_URL theo hướng dẫn trong README rồi khởi động lại.'),
+    h('div.cols', {},
+      h('section.wide.stack', {}, h('h2', {}, `Đã mời (${S.members.length})`),
+        S.members.length ? S.members.map((m) => h('article.card.stack', {}, h('div.row', {}, h('h3', {}, m.name), h('span.tag', {}, m.role)),
+          h('p.soft', {}, m.last_used ? `${m.week} ghi chú trong 7 ngày qua. Claude gọi lần cuối ${when(m.last_used)}.` : 'Chưa kết nối.'),
+          h('div.row', {}, h('button.small.danger', { type: 'button', onclick: () => dialog(h('div.stack', {}, h('h2', {}, `Thu hồi quyền của ${m.name}?`), h('p', {}, 'Claude của người này mất kết nối ngay. Ghi chú đã gửi vẫn giữ lại.'),
+            h('div.row', {}, h('button.danger', { type: 'button', onclick: act(async () => { await api(`members/${m.id}`, 'DELETE'); closeDialog(); await refresh(); }) }, 'Thu hồi'), h('button', { type: 'button', onclick: closeDialog }, 'Giữ lại')))) }, 'Thu hồi'))))
+          : h('p.soft', {}, 'Chưa mời ai.')),
+      h('section.side.panel.stack', {}, h('form.stack', { onsubmit: act(async () => {
+        const who = name.value.trim();
+        const { code } = await api('members', 'POST', { name: who, role: role.value });
+        await refresh(); showInvite(who, code);
+      }) }, h('h2', {}, 'Mời một người'), h('label', {}, 'Tên', name), h('label', {}, 'Vị trí', role), h('div.row', {}, h('button.main', { type: 'submit', disabled: !S.connectorUrl }, 'Tạo mã mời'))),
+      h('p', {}, h('a', { href: 'cukcuk-ghi-chu.md', download: 'cukcuk-ghi-chu.md' }, 'Tải file cukcuk-ghi-chu.md'), ' để gửi kèm lời mời.')))];
+}
+
 // ---------- Cần duyệt ----------
 function reviewPage() {
   const guesses = S.items.filter((i) => i.status === 'gia_dinh');
@@ -168,6 +245,8 @@ function reviewPage() {
     h('h1', {}, 'Cần duyệt'), h('p.soft', {}, 'AI tự ghi điều mới vào kho với nhãn "Giả định". Điều làm thay đổi mục đang có thì chờ bạn quyết định ở đây.'),
     h('div.cols', {},
       h('section.wide.stack', {},
+        h('h2', {}, `Ghi chú từ Claude của mọi người (${S.notes.length})`),
+        S.notes.length ? S.notes.map(noteCard) : h('p.soft', {}, 'Không có ghi chú nào đang chờ.'),
         h('h2', {}, `Đề xuất thay đổi (${S.proposals.length})`),
         S.proposals.length ? S.proposals.map((p) => { const it = byId(p.item_id); return h('article.card.stack', {},
           h('p.soft', {}, [...path(it), it.title].join(' › ')),

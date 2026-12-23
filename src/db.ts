@@ -11,6 +11,15 @@ export interface Item {
 export interface Evidence { id: number; item_id: number; quote: string; author: string; url: string; created_at: string }
 export interface Proposal { id: number; item_id: number; title: string; data: Record<string, string>; reason: string; quote: string; author: string; created_at: string }
 
+/** Loại ghi chú gửi từ Claude của từng người. */
+export const NOTE_KINDS = { gop_y: 'góp ý', quyet_dinh: 'quyết định', persona: 'persona', use_case: 'use case', luu_y: 'lưu ý' } as const;
+export type NoteKind = keyof typeof NOTE_KINDS;
+export interface Note {
+  id: number; member_id: number; kind: NoteKind; content: string; reason: string; persona: string; use_case: string;
+  related_id: number | null; state: 'pending' | 'approved' | 'rejected' | 'withdrawn'; item_id: number | null; created_at: string; author: string; role: string;
+}
+export interface Member { id: number; name: string; role: string; created_at: string; last_used: string | null; week: number }
+
 /** Trường được phép có của từng loại mục. */
 export const FIELDS: Record<ItemType, string[]> = {
   persona: ['summary', 'context', 'goals', 'devices', 'skill'],
@@ -58,6 +67,17 @@ export class Store {
         id INTEGER PRIMARY KEY AUTOINCREMENT, persona_id INTEGER NOT NULL REFERENCES items(id), use_case_ids TEXT NOT NULL,
         flow TEXT NOT NULL, goal TEXT NOT NULL, screens INTEGER NOT NULL, state TEXT NOT NULL,
         report TEXT, error TEXT, author TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS members (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, role TEXT NOT NULL, code_hash TEXT NOT NULL UNIQUE,
+        revoked INTEGER NOT NULL DEFAULT 0, last_used TEXT, created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS notes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, member_id INTEGER NOT NULL REFERENCES members(id), kind TEXT NOT NULL,
+        content TEXT NOT NULL, reason TEXT NOT NULL, persona TEXT NOT NULL, use_case TEXT NOT NULL,
+        related_id INTEGER REFERENCES items(id), state TEXT NOT NULL DEFAULT 'pending', item_id INTEGER REFERENCES items(id), created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS oauth_clients (id TEXT PRIMARY KEY, data TEXT NOT NULL, created INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS oauth_grants (
+        hash TEXT PRIMARY KEY, kind TEXT NOT NULL, client_id TEXT NOT NULL, member_id INTEGER NOT NULL REFERENCES members(id),
+        data TEXT NOT NULL, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
     // Lượt test chạy dở khi máy chủ tắt thì không thể tiếp tục.
     this.db.prepare(`UPDATE runs SET state = 'failed', error = 'Máy chủ khởi động lại khi đang chạy. Hãy chạy lại.' WHERE state = 'running'`).run();
@@ -113,6 +133,23 @@ export class Store {
 
   proposals(): Proposal[] {
     return this.all<Row>(`SELECT * FROM proposals WHERE state = 'pending' ORDER BY id`).map((r) => ({ ...r, data: JSON.parse(String(r.data)) }) as unknown as Proposal);
+  }
+
+  members(): Member[] {
+    return this.all<Member>(`SELECT id, name, role, created_at, last_used,
+      (SELECT COUNT(*) FROM notes n WHERE n.member_id = members.id AND n.state != 'withdrawn' AND n.created_at >= ?) AS week
+      FROM members WHERE revoked = 0 ORDER BY id`, new Date(Date.now() - 7 * 86400_000).toISOString());
+  }
+  member(id: number): Member | undefined { return this.members().find((m) => m.id === id); }
+
+  notes(where: string, ...args: (string | number)[]): Note[] {
+    return this.all<Note>(`SELECT n.*, m.name AS author, m.role FROM notes n JOIN members m ON m.id = n.member_id WHERE ${where} ORDER BY n.id`, ...args);
+  }
+  /** Trả về null nếu người này đã gửi đúng nội dung đó rồi. */
+  addNote(memberId: number, n: Pick<Note, 'kind' | 'content' | 'reason' | 'persona' | 'use_case' | 'related_id'>): number | null {
+    if (this.one('SELECT id FROM notes WHERE member_id = ? AND content = ?', memberId, n.content)) return null;
+    return this.run('INSERT INTO notes (member_id, kind, content, reason, persona, use_case, related_id, created_at) VALUES (?,?,?,?,?,?,?,?)',
+      memberId, n.kind, n.content, n.reason, n.persona, n.use_case, n.related_id, now());
   }
 
   private seed() {

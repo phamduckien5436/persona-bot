@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import { z } from 'zod';
 import { advise, applyLearned, explain, learn, MODELS, ping, ROLES, runTest } from './ai.ts';
+import { connectorRouter, invite, revokeMember } from './connector.ts';
 import { InputError, now, STATUSES, type Store } from './db.ts';
 import type { Settings } from './settings.ts';
 
@@ -15,6 +16,13 @@ const fields = z.record(z.string(), z.string().max(4000));
 
 const NewItem = z.object({ type: z.enum(['persona', 'use_case', 'note', 'knowledge']), parent_id: z.number().int().nullable(), title: text(500), data: fields, author: who.author });
 const EditItem = z.object({ title: text(500).optional(), data: fields.optional(), status: z.enum(STATUSES).optional() });
+const NewMember = z.object({ name: text(80), role: who.role });
+/** Duyệt ghi chú: thêm mục mới (type) hoặc sửa mục đang có (item_id). */
+const NoteDecision = z.union([
+  z.object({ accept: z.literal(false) }),
+  z.object({ accept: z.literal(true), item_id: z.number().int(), title: text(500), data: fields }),
+  z.object({ accept: z.literal(true), type: NewItem.shape.type, parent_id: z.number().int().nullable(), title: text(500), data: fields }),
+]);
 const Chat = z.object({ conversation_id: z.number().int().nullable(), message: text(20000), ...who });
 const Feedback = z.object({
   target: z.enum(['message', 'issue']), target_id: z.number().int(), issue_index: z.number().int().min(0).nullable(),
@@ -32,9 +40,11 @@ const runView = (r: RunRow) => ({ ...r, use_case_ids: JSON.parse(r.use_case_ids)
 
 export interface Assistant { app: Express; learnNow: () => Promise<{ added: number; proposed: number; skipped: number; empty: boolean }> }
 
-export function createApp(store: Store, settings: Settings, opts: { password?: string; localOnly: boolean }): Assistant {
+export function createApp(store: Store, settings: Settings, opts: { password?: string; localOnly: boolean; publicUrl?: string }): Assistant {
   const app = express();
   app.disable('x-powered-by');
+
+  if (opts.publicUrl) app.use(connectorRouter(store, opts.publicUrl));
 
   app.use((req, res, next) => {
     res.set({
@@ -69,7 +79,8 @@ export function createApp(store: Store, settings: Settings, opts: { password?: s
     res.json({
       items: store.items(), evidence: store.evidence(), proposals: store.proposals(), roles: ROLES,
       questions: JSON.parse(store.getMeta('questions') ?? '[]'), pending: pendingLog(),
-      lastLearn: store.getMeta('last_learn') ?? null, learnError: store.getMeta('learn_error') || null, settings: settings.view,
+      lastLearn: store.getMeta('last_learn') ?? null, notes: store.notes(`n.state = 'pending'`), members: store.members(), connectorUrl: opts.publicUrl ? new URL('/mcp', opts.publicUrl).href : null,
+      learnError: store.getMeta('learn_error') || null, settings: settings.view,
     });
   });
 
@@ -95,6 +106,24 @@ export function createApp(store: Store, settings: Settings, opts: { password?: s
     });
     res.json({ ok: true });
   });
+
+  app.post('/api/notes/:id', (req, res) => {
+    const b = NoteDecision.parse(req.body);
+    const n = store.notes(`n.id = ? AND n.state = 'pending'`, Number(req.params.id))[0];
+    if (!n) throw new HttpError(404, 'Ghi chú này đã được xử lý hoặc người gửi đã thu hồi');
+    store.tx(() => {
+      let itemId: number | null = null;
+      if (b.accept) {
+        itemId = 'item_id' in b ? store.updateItem(b.item_id, { title: b.title, data: b.data, status: 'xac_nhan' }).id : store.addItem(b.type, b.parent_id, b.title, b.data, 'xac_nhan');
+        store.addEvidence(itemId, n.reason ? `${n.content} Lý do: ${n.reason}` : n.content, `${n.author} (${n.role}), ghi qua Claude`);
+      }
+      store.run('UPDATE notes SET state = ?, item_id = ? WHERE id = ?', b.accept ? 'approved' : 'rejected', itemId, n.id);
+    });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/members', (req, res) => { const b = NewMember.parse(req.body); res.status(201).json(invite(store, b.name, b.role)); });
+  app.delete('/api/members/:id', (req, res) => { revokeMember(store, Number(req.params.id)); res.json({ ok: true }); });
 
   app.get('/api/conversations', (_req, res) => void res.json(store.all('SELECT * FROM conversations ORDER BY id DESC LIMIT 100')));
   app.get('/api/conversations/:id', (req, res) => void res.json(store.all(
