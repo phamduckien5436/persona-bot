@@ -40,14 +40,20 @@ Mọi người tiếp tục dùng Claude bằng tài khoản cá nhân. Một co
 
 **Bật connector.** Claude gọi từ máy chủ của Anthropic nên ứng dụng cần một địa chỉ HTTPS công khai.
 
-*Cách 1: thuê máy chủ trên Render.* Khoảng 7,25 USD mỗi tháng: 7 USD cho máy nhỏ nhất và 0,25 USD cho 1 GB ổ đĩa ([bảng giá](https://render.com/pricing), xem ngày 23/12/2026).
+*Cách 1: chạy trên VPS Linux.* Cần quyền sudo, [Docker](https://docs.docker.com/engine/install/), và một tên miền (hoặc tên miền con) có bản ghi A trỏ về IP của VPS. Cổng 80 và 443 phải mở ra internet.
 
-1. Mở [trang cài đặt trên Render](https://render.com/deploy?repo=https://github.com/phamduckien5436/testtt/tree/claude/project-thread-vvj8wa), đăng ký, thêm thẻ và xác nhận. Cấu hình có sẵn trong `render.yaml`. Nếu trang không nhận đúng nhánh, vào **New > Blueprint** rồi chọn repo và nhánh này.
-2. Khi dịch vụ báo đang chạy, vào mục **Environment** của nó để xem `APP_PASSWORD`.
-3. Mở địa chỉ `https://….onrender.com` của dịch vụ. Tên đăng nhập gõ gì cũng được, mật khẩu là `APP_PASSWORD`.
-4. Vào **Kết nối Claude**, tạo mã mời cho từng người.
+```sh
+git clone -b claude/project-thread-vvj8wa https://github.com/phamduckien5436/testtt.git
+cd testtt
+sudo ./cai-vps.sh kho.example.com
+```
 
-Ở cách này trang quản trị cũng nằm trên internet, ai có mật khẩu đều xem và sửa được kho. Render sao lưu ổ đĩa mỗi ngày và giữ 7 ngày. Khi có mã mới, bấm **Manual Deploy**, dịch vụ ngắt vài giây.
+Lệnh này dựng ứng dụng, tự xin chứng chỉ HTTPS và in ra địa chỉ cùng mật khẩu trang quản trị. Nếu VPS đã có Nginx hay phần mềm khác giữ cổng 80 hoặc 443, lệnh không đụng vào nó mà in ra đoạn cấu hình cần thêm. Vào trang quản trị, mở **Kết nối Claude** và tạo mã mời.
+
+- Cập nhật: `git pull && sudo ./cai-vps.sh`. Dữ liệu và mật khẩu được giữ nguyên.
+- Mật khẩu nằm trong file `.env` cạnh lệnh cài.
+- Dữ liệu nằm trong Docker volume `cukcuk_data`. Chưa có sao lưu tự động, hãy bật sao lưu của VPS.
+- Trang quản trị cũng nằm trên internet, ai có mật khẩu đều xem và sửa được kho.
 
 *Cách 2: thử trên máy mình bằng [đường hầm tạm của Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).*
 

@@ -1,0 +1,24 @@
+# Dùng cho VPS. Chạy ./cai-vps.sh <tên miền> thay vì gọi trực tiếp.
+name: cukcuk
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://${DOMAIN:?Thiếu DOMAIN trong .env}
+      APP_PASSWORD: ${APP_PASSWORD:?Thiếu APP_PASSWORD trong .env}
+      TZ: Asia/Ho_Chi_Minh
+    volumes: ["data:/data"]
+    # Chỉ mở trong VPS. Internet đi qua lớp HTTPS bên dưới, hoặc qua Nginx có sẵn.
+    ports: ["127.0.0.1:${APP_PORT:-3000}:3000"]
+  https:
+    image: caddy:2
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on: [app]
+    command: caddy reverse-proxy --from ${DOMAIN} --to app:3000
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy:/data"]
+volumes:
+  data:
+  caddy:
